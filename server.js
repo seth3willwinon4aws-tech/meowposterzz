@@ -97,15 +97,23 @@ function startGame(r) {
   const map = MAPS[s.map] || MAPS['cat-cafe'] || Object.values(MAPS)[0];
   const ps = shuffle(r.players.slice());
   const n = ps.length;
-  const nImp = Math.max(1, Math.min(s.impostors, Math.floor((n - 1) / 2) || 1));
-  const impRoles = ['impostor', 'shotgunner', 'ant', 'squadder'].filter(k => k === 'impostor' || s[k]);
-  const impPool = impRoles.slice();
   const roleOf = {};
-  for (let i = 0; i < nImp; i++) {
-    const role = i === 0 && impPool.length > 1 && Math.random() < 0.7 ? impPool[1 + Math.floor(Math.random() * (impPool.length - 1))] : impRoles[Math.floor(Math.random() * impRoles.length)];
-    roleOf[ps[i].id] = role;
+
+  // Solo rooms are a relaxed practice mode: one crewmate can complete tasks
+  // without needing another player to act as an impostor.
+  if (n === 1) {
+    roleOf[ps[0].id] = 'crew';
+  } else {
+    const nImp = Math.max(1, Math.min(s.impostors, Math.floor((n - 1) / 2) || 1));
+    const impRoles = ['impostor', 'shotgunner', 'ant', 'squadder'].filter(k => k === 'impostor' || s[k]);
+    const impPool = impRoles.slice();
+    for (let i = 0; i < nImp; i++) {
+      const role = i === 0 && impPool.length > 1 && Math.random() < 0.7 ? impPool[1 + Math.floor(Math.random() * (impPool.length - 1))] : impRoles[Math.floor(Math.random() * impRoles.length)];
+      roleOf[ps[i].id] = role;
+    }
   }
-  const rest = ps.slice(nImp);
+  const nImp = n === 1 ? 0 : ps.filter(p => LL.ROLES[roleOf[p.id]] && LL.ROLES[roleOf[p.id]].team === 'imp').length;
+  const rest = ps.filter(p => !roleOf[p.id]);
   const special = shuffle(['engineer', 'detective', 'guardian', 'jester', 'fishthief'].filter(k => s[k]));
   // keep at least 2 plain crew-ish cats
   let idx = 0;
@@ -175,6 +183,15 @@ function endGame(r, winner, text) {
 }
 function checkWin(r) {
   const g = r.g; if (!g || g.over) return false;
+  // Solo practice mode: only end when the player finishes their tasks.
+  if (r.players.length === 1) {
+    const { total, done } = taskTotals(r);
+    if (total > 0 && done >= total) {
+      endGame(r, 'crew', 'All tasks finished. The crew wins!');
+      return true;
+    }
+    return false;
+  }
   const alive = r.players.filter(p => p.alive);
   const aImp = alive.filter(isImp).length, aOther = alive.length - aImp;
   const { total, done } = taskTotals(r);
@@ -306,7 +323,7 @@ function onMessage(p, msg) {
       break;
     case 'start':
       if (r.host !== p.id || r.phase !== 'lobby') break;
-      if (r.players.length < 2) { send(p, { t: 'toast', msg: 'Need at least 2 cats to start.' }); break; }
+      if (r.players.length < 1) { send(p, { t: 'toast', msg: 'You need to be in the room to start.' }); break; }
       startGame(r);
       break;
     case 'again':
