@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lobby Lies Map Editor</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#120d1f;color:#f2ecff;font-family:"Trebuchet MS",system-ui,sans-serif;display:flex;height:100vh;overflow:hidden}
+#side{width:270px;background:#231a3a;padding:10px;overflow:auto;border-right:2px solid #3a2c5c;font-size:14px}
+#side h3{margin:12px 0 6px;font-size:15px;color:#ffd166}
+button,input,select{font:inherit;border-radius:8px;border:2px solid #4a3a74;background:#150f26;color:#fff;padding:6px 8px}
+button{cursor:pointer;background:#3a2c5c}button.on{background:#8b5cf6;border-color:#c4a8ff}
+.tools{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+input[type=text],input[type=number],select{width:100%;margin:2px 0}
+input[type=color]{padding:0;height:32px;width:100%}
+#cv{flex:1;display:block;cursor:crosshair}
+.muted{color:#a99bd0;font-size:12px;line-height:1.4}
+#warn{color:#ff9aa6;font-size:12px;margin-top:6px}
+</style></head><body>
+<div id="side">
+  <b style="font-size:18px">🐾 Map Editor</b>
+  <div class="muted">Draw floors (where cats walk), obstacles (furniture), then place tasks, vents, spawn, meeting button and the lights panel.</div>
+  <h3>Tools</h3>
+  <div class="tools" id="tools"></div>
+  <h3>Map</h3>
+  <input type="text" id="mname" placeholder="map name" value="My Map">
+  <div class="tools"><input type="number" id="mw" value="2000" step="100"><input type="number" id="mh" value="1300" step="100"></div>
+  <div class="muted">width / height in pixels</div>
+  <input type="text" id="mbg" placeholder="background image file (optional) e.g. mymap.png">
+  <div class="muted">Put that png in the <b>maps</b> folder next to your json. Cats can still only walk on your floors. Use "Trace image" below to see it while drawing.</div>
+  <input type="file" id="tracefile" accept="image/*">
+  <h3>New floor settings</h3>
+  <input type="text" id="rname" placeholder="room name (optional)">
+  <input type="color" id="rcol" value="#6b5a8c">
+  <h3>New task</h3>
+  <select id="ttype"><option value="wires">wires</option><option value="numbers">numbers</option><option value="hold">hold</option><option value="fish">fish</option></select>
+  <input type="text" id="tname" placeholder="task name" value="Do a thing">
+  <h3>Selected</h3>
+  <div id="sel" class="muted">nothing selected</div>
+  <input type="text" id="selname" placeholder="name" style="display:none">
+  <input type="color" id="selcol" style="display:none">
+  <button id="del" style="width:100%;margin-top:6px">Delete selected (Del)</button>
+  <h3>Save / load</h3>
+  <div class="tools"><button id="exp">Download JSON</button><button id="cpy">Copy JSON</button></div>
+  <button id="imp" style="width:100%;margin-top:6px">Load JSON file</button><input type="file" id="impf" accept=".json" style="display:none">
+  <div class="muted" style="margin-top:6px">Save the file into <b>public/maps/</b>, push to GitHub, redeploy. It shows up in the lobby map list automatically.</div>
+  <div id="warn"></div>
+  <div class="muted" style="margin-top:8px">Scroll = zoom · right-drag or Pan tool = move · grid snaps to 10px</div>
+</div>
+<canvas id="cv"></canvas>
+<script>
+const $=id=>document.getElementById(id);
+let map={name:'My Map',width:2000,height:1300,background:null,floors:[],obstacles:[],tasks:[],vents:[],spawn:null,button:null,lights:null};
+const TOOLS=[['select','Select'],['pan','Pan'],['floor','Floor'],['obstacle','Obstacle'],['task','Task'],['vent','Vent'],['link','Link vents'],['spawn','Spawn'],['button','Meeting btn'],['lights','Lights panel']];
+let tool='floor',view={x:100,y:100,z:0.5},drag=null,sel=null,linkFrom=-1,trace=null,mouse={x:0,y:0};
+const cv=$('cv'),ctx=cv.getContext('2d');
+$('tools').innerHTML=TOOLS.map(t=>`<button data-t="${t[0]}">${t[1]}</button>`).join('');
+const setTool=t=>{tool=t;linkFrom=-1;for(const b of $('tools').children)b.classList.toggle('on',b.dataset.t===t)};
+for(const b of $('tools').children)b.onclick=()=>setTool(b.dataset.t);setTool('floor');
+function resize(){cv.width=cv.clientWidth;cv.height=cv.clientHeight;draw()}addEventListener('resize',resize);
+const snap=v=>Math.round(v/10)*10;
+const w2s=(x,y)=>[(x-view.x)*view.z,(y-view.y)*view.z];
+const s2w=(x,y)=>[x/view.z+view.x,y/view.z+view.y];
+function pos(e){const r=cv.getBoundingClientRect();const [x,y]=s2w(e.clientX-r.left,e.clientY-r.top);return{x:snap(x),y:snap(y),rx:x,ry:y,sx:e.clientX-r.left,sy:e.clientY-r.top}}
+const inR=(r,x,y)=>x>=r.x&&x<=r.x+r.w&&y>=r.y&&y<=r.y+r.h;
+function pick(x,y){
+  for(let i=map.tasks.length-1;i>=0;i--)if(Math.hypot(map.tasks[i].x-x,map.tasks[i].y-y)<24)return{k:'tasks',i};
+  for(let i=0;i<map.vents.length;i++)if(Math.hypot(map.vents[i].x-x,map.vents[i].y-y)<28)return{k:'vents',i};
+  for(const k of['spawn','button','lights'])if(map[k]&&Math.hypot(map[k].x-x,map[k].y-y)<28)return{k,i:0};
+  for(let i=map.obstacles.length-1;i>=0;i--)if(inR(map.obstacles[i],x,y))return{k:'obstacles',i};
+  for(let i=map.floors.length-1;i>=0;i--)if(inR(map.floors[i],x,y))return{k:'floors',i};
+  return null;
+}
+cv.addEventListener('contextmenu',e=>e.preventDefault());
+cv.addEventListener('mousedown',e=>{
+  const p=pos(e);
+  if(e.button===2||tool==='pan'){drag={pan:true,sx:p.sx,sy:p.sy,vx:view.x,vy:view.y};return}
+  if(tool==='floor'||tool==='obstacle'){drag={rect:true,x0:p.x,y0:p.y,x1:p.x,y1:p.y};return}
+  if(tool==='select'){sel=pick(p.rx,p.ry);updSel();draw();return}
+  if(tool==='task'){map.tasks.push({id:'t'+(Date.now()%100000),name:$('tname').value||'Task',type:$('ttype').value,x:p.x,y:p.y})}
+  else if(tool==='vent'){map.vents.push({x:p.x,y:p.y,links:[]})}
+  else if(tool==='link'){const h=pick(p.rx,p.ry);if(h&&h.k==='vents'){if(linkFrom<0)linkFrom=h.i;else{if(linkFrom!==h.i){const a=map.vents[linkFrom],b=map.vents[h.i];if(!a.links.includes(h.i))a.links.push(h.i);if(!b.links.includes(linkFrom))b.links.push(linkFrom)}linkFrom=-1}}}
+  else if(['spawn','button','lights'].includes(tool)){map[tool]={x:p.x,y:p.y}}
+  draw();
+});
+addEventListener('mousemove',e=>{
+  const p=pos(e);mouse=p;
+  if(drag){if(drag.pan){view.x=drag.vx-(p.sx-drag.sx)/view.z;view.y=drag.vy-(p.sy-drag.sy)/view.z}else if(drag.rect){drag.x1=p.x;drag.y1=p.y}}
+  draw();
+});
+addEventListener('mouseup',()=>{
+  if(drag&&drag.rect){const x=Math.min(drag.x0,drag.x1),y=Math.min(drag.y0,drag.y1),w=Math.abs(drag.x1-drag.x0),h=Math.abs(drag.y1-drag.y0);
+    if(w>=20&&h>=20){if(tool==='floor')map.floors.push({x,y,w,h,name:$('rname').value||undefined,c:$('rcol').value});else map.obstacles.push({x,y,w,h})}}
+  drag=null;draw();
+});
+cv.addEventListener('wheel',e=>{e.preventDefault();const p=pos(e);const z=Math.max(.1,Math.min(2,view.z*(e.deltaY<0?1.1:.9)));view.x=p.rx-p.sx/z;view.y=p.ry-p.sy/z;view.z=z;draw()},{passive:false});
+function delSel(){if(!sel)return;if(['spawn','button','lights'].includes(sel.k))map[sel.k]=null;else{map[sel.k].splice(sel.i,1);if(sel.k==='vents'){map.vents.forEach(v=>{v.links=v.links.filter(l=>l!==sel.i).map(l=>l>sel.i?l-1:l)})}}sel=null;updSel();draw()}
+$('del').onclick=delSel;addEventListener('keydown',e=>{if(e.target.tagName==='INPUT')return;if(e.key==='Delete'||e.key==='Backspace')delSel()});
+function updSel(){const s=sel&&(['spawn','button','lights'].includes(sel.k)?map[sel.k]:map[sel.k][sel.i]);
+  $('sel').textContent=s?sel.k+' #'+sel.i:'nothing selected';
+  const n=$('selname'),c=$('selcol');n.style.display=c.style.display='none';
+  if(s&&(sel.k==='floors'||sel.k==='tasks')){n.style.display='';n.value=s.name||'';}
+  if(s&&sel.k==='floors'){c.style.display='';c.value=s.c||'#6b5a8c'}}
+$('selname').oninput=()=>{if(sel)map[sel.k][sel.i].name=$('selname').value;draw()};
+$('selcol').oninput=()=>{if(sel&&sel.k==='floors')map.floors[sel.i].c=$('selcol').value;draw()};
+$('tracefile').onchange=e=>{const f=e.target.files[0];if(!f)return;const img=new Image();img.onload=()=>{trace=img;$('mw').value=img.naturalWidth;$('mh').value=img.naturalHeight;sync();draw()};img.src=URL.createObjectURL(f);$('mbg').value=f.name};
+function sync(){map.name=$('mname').value;map.width=+$('mw').value||2000;map.height=+$('mh').value||1300;map.background=$('mbg').value.trim()||null}
+for(const id of['mname','mw','mh','mbg'])$(id).oninput=()=>{sync();draw()};
+function draw(){
+  ctx.fillStyle='#0c0816';ctx.fillRect(0,0,cv.width,cv.height);
+  ctx.save();ctx.scale(view.z,view.z);ctx.translate(-view.x,-view.y);
+  ctx.fillStyle='#17102a';ctx.fillRect(0,0,map.width,map.height);
+  if(trace)ctx.drawImage(trace,0,0,map.width,map.height);
+  ctx.strokeStyle='rgba(255,255,255,.06)';ctx.lineWidth=1/view.z;
+  for(let x=0;x<=map.width;x+=100){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,map.height);ctx.stroke()}
+  for(let y=0;y<=map.height;y+=100){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(map.width,y);ctx.stroke()}
+  ctx.globalAlpha=trace?.55:1;
+  for(const f of map.floors){ctx.fillStyle=f.c||'#5a5360';ctx.fillRect(f.x,f.y,f.w,f.h);if(f.name){ctx.fillStyle='rgba(255,255,255,.5)';ctx.font='bold 22px sans-serif';ctx.fillText(f.name,f.x+10,f.y+30)}}
+  for(const o of map.obstacles){ctx.fillStyle='#3b2b25';ctx.fillRect(o.x,o.y,o.w,o.h);ctx.strokeStyle='#000';ctx.lineWidth=3;ctx.strokeRect(o.x,o.y,o.w,o.h)}
+  ctx.globalAlpha=1;
+  ctx.lineWidth=2;ctx.strokeStyle='#ffd166';
+  map.vents.forEach((v,i)=>{for(const l of v.links)if(l>i&&map.vents[l]){ctx.strokeStyle='#5eead4';ctx.beginPath();ctx.moveTo(v.x,v.y);ctx.lineTo(map.vents[l].x,map.vents[l].y);ctx.stroke()}
+    ctx.fillStyle=linkFrom===i?'#5eead4':'#000';ctx.beginPath();ctx.ellipse(v.x,v.y,24,13,0,0,7);ctx.fill();ctx.strokeStyle='#9d8bbd';ctx.stroke();ctx.fillStyle='#fff';ctx.font='16px sans-serif';ctx.fillText('V'+i,v.x-9,v.y+5)});
+  for(const t of map.tasks){ctx.fillStyle='#ffe066';ctx.beginPath();ctx.arc(t.x,t.y,14,0,7);ctx.fill();ctx.fillStyle='#000';ctx.font='bold 16px sans-serif';ctx.fillText('!',t.x-3,t.y+6);ctx.fillStyle='#fff';ctx.font='13px sans-serif';ctx.fillText(t.name+' ('+t.type+')',t.x+18,t.y+4)}
+  const pt=(o,c,l)=>{if(!o)return;ctx.fillStyle=c;ctx.beginPath();ctx.arc(o.x,o.y,20,0,7);ctx.fill();ctx.strokeStyle='#fff';ctx.lineWidth=3;ctx.stroke();ctx.fillStyle='#fff';ctx.font='bold 14px sans-serif';ctx.fillText(l,o.x-22,o.y-26)};
+  pt(map.spawn,'#4ade80','SPAWN');pt(map.button,'#e11d2e','MEETING BTN');pt(map.lights,'#facc15','LIGHTS');
+  if(sel){const s=['spawn','button','lights'].includes(sel.k)?map[sel.k]:map[sel.k]?.[sel.i];if(s){ctx.strokeStyle='#fff';ctx.setLineDash([8,6]);ctx.lineWidth=3;if(s.w)ctx.strokeRect(s.x,s.y,s.w,s.h);else{ctx.beginPath();ctx.arc(s.x,s.y,32,0,7);ctx.stroke()}ctx.setLineDash([])}}
+  if(drag&&drag.rect){ctx.strokeStyle='#fff';ctx.setLineDash([8,6]);ctx.lineWidth=2;ctx.strokeRect(Math.min(drag.x0,drag.x1),Math.min(drag.y0,drag.y1),Math.abs(drag.x1-drag.x0),Math.abs(drag.y1-drag.y0));ctx.setLineDash([])}
+  ctx.strokeStyle='#8b5cf6';ctx.lineWidth=3/view.z;ctx.strokeRect(0,0,map.width,map.height);
+  ctx.restore();
+  ctx.fillStyle='#fffa';ctx.font='12px sans-serif';ctx.fillText(`x ${mouse.x||0}  y ${mouse.y||0}   zoom ${view.z.toFixed(2)}`,10,cv.height-10);
+  const w=[];if(!map.floors.length)w.push('no floors yet');if(!map.spawn)w.push('place a spawn point');if(!map.button)w.push('place the meeting button');if(map.tasks.length<5)w.push('add at least 5 tasks');
+  if(map.spawn&&!map.floors.some(f=>inR(f,map.spawn.x,map.spawn.y)))w.push('spawn is outside the floors');
+  const off=map.tasks.filter(t=>!map.floors.some(f=>inR(f,t.x,t.y))).length;if(off)w.push(off+' task(s) off the floor');
+  $('warn').textContent=w.length?'⚠ '+w.join(' · '):'✓ looks good';
+}
+function json(){sync();const m=JSON.parse(JSON.stringify(map));if(!m.background)m.background=null;return JSON.stringify(m,null,1)}
+$('exp').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([json()],{type:'application/json'}));a.download=(map.name||'map').toLowerCase().replace(/[^a-z0-9]+/g,'-')+'.json';a.click()};
+$('cpy').onclick=()=>navigator.clipboard.writeText(json()).then(()=>alert('Copied!'));
+$('imp').onclick=()=>$('impf').click();
+$('impf').onchange=e=>{const f=e.target.files[0];if(!f)return;f.text().then(t=>{try{const m=JSON.parse(t);map=Object.assign({floors:[],obstacles:[],tasks:[],vents:[],spawn:null,button:null,lights:null},m);$('mname').value=map.name;$('mw').value=map.width;$('mh').value=map.height;$('mbg').value=map.background||'';sel=null;draw()}catch(err){alert('Bad JSON: '+err.message)}})};
+resize();
+</script></body></html>

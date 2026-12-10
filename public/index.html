@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Lobby Lies</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#120d1f;color:#f2ecff;font-family:"Trebuchet MS","Segoe UI",system-ui,sans-serif;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
+button{font:inherit;cursor:pointer}
+.screen{position:absolute;inset:0;display:none;overflow:auto;padding:20px}
+.screen.on{display:block}
+.card{background:#231a3a;border:2px solid #3a2c5c;border-radius:18px;padding:18px;box-shadow:0 8px 30px #0008}
+h1{margin:0;font-size:clamp(34px,7vw,64px);letter-spacing:1px;text-shadow:0 4px 0 #5b2a86}
+h2{margin:0 0 10px;font-size:20px}
+input,select{font:inherit;background:#150f26;color:#fff;border:2px solid #4a3a74;border-radius:10px;padding:10px 12px;outline:none;width:100%}
+input:focus{border-color:#a97bff}
+.btn{background:#8b5cf6;color:#fff;border:0;border-radius:12px;padding:12px 20px;font-weight:700;font-size:17px;box-shadow:0 4px 0 #5b36b0}
+.btn:active{transform:translateY(3px);box-shadow:0 1px 0 #5b36b0}
+.btn.alt{background:#3a2c5c;box-shadow:0 4px 0 #261c40}
+.btn.red{background:#d93a4a;box-shadow:0 4px 0 #8e2330}
+.btn:disabled{opacity:.45;pointer-events:none}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.muted{color:#a99bd0;font-size:14px}
+#menu .wrap{max-width:560px;margin:4vh auto 0;text-align:center}
+#menu .card{margin-top:18px;text-align:left}
+#err{color:#ff7a8a;min-height:22px;margin-top:8px;font-weight:700}
+.keys{font-size:13px;line-height:1.7;color:#cbbdf0}
+kbd{background:#3a2c5c;border-radius:5px;padding:1px 6px;border-bottom:2px solid #1b1330;font-family:inherit}
+.cat{width:85px;height:88px;background-image:url(img/cats.png);background-repeat:no-repeat;flex:none}
+.catbox{width:60px;height:62px;overflow:hidden;position:relative;flex:none}
+.catbox .cat{transform:scale(.72);transform-origin:0 0;position:absolute;left:0;top:0}
+#lobby .grid{display:grid;grid-template-columns:minmax(260px,1fr) minmax(300px,1.4fr);gap:16px;max-width:1100px;margin:0 auto}
+@media(max-width:800px){#lobby .grid{grid-template-columns:1fr}}
+.plist{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px}
+.pl{background:#1a1230;border-radius:12px;padding:6px;display:flex;align-items:center;gap:6px;font-weight:700;font-size:14px;overflow:hidden}
+.pl small{display:block;color:#ffd166;font-size:11px}
+.swatches{display:grid;grid-template-columns:repeat(10,1fr);gap:6px}
+.sw{aspect-ratio:1;border-radius:8px;border:3px solid transparent;cursor:pointer}
+.sw.sel{border-color:#fff}.sw.used{opacity:.25;pointer-events:none}
+.setgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px 14px}
+.set{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:14px;background:#1a1230;border-radius:10px;padding:6px 10px}
+.set input[type=number]{width:70px;padding:4px 6px;text-align:center}
+.set input[type=checkbox]{width:22px;height:22px;accent-color:#8b5cf6}
+.rolechip{font-size:12px;padding:2px 8px;border-radius:99px;font-weight:700}
+#game{padding:0;overflow:hidden}
+canvas{display:block}
+#cv{position:absolute;inset:0;width:100%;height:100%}
+#hud{position:absolute;inset:0;pointer-events:none}
+#hud>*{pointer-events:auto}
+#taskbox{position:absolute;left:10px;top:10px;background:#000a;border-radius:12px;padding:8px 10px;min-width:190px;max-width:240px;font-size:13px}
+#bar{height:14px;background:#1a1230;border-radius:8px;overflow:hidden;border:2px solid #000}
+#barf{height:100%;width:0;background:linear-gradient(90deg,#4ade80,#22c55e);transition:width .4s}
+#tlist{margin-top:6px;line-height:1.5}
+#tlist .d{color:#6ee7a0;text-decoration:line-through}
+#tlist .f{color:#f59e9e}
+#rolechip{position:absolute;right:10px;top:10px;background:#000a;border-radius:12px;padding:6px 12px;font-weight:800;font-size:14px}
+#toasts{position:absolute;left:50%;top:14px;transform:translateX(-50%);display:flex;flex-direction:column;gap:6px;align-items:center;pointer-events:none!important}
+.toast{background:#000c;border:2px solid #8b5cf6;padding:8px 14px;border-radius:12px;font-weight:700;animation:fade 4s forwards;text-align:center}
+@keyframes fade{0%{opacity:0;transform:translateY(-8px)}8%{opacity:1;transform:none}85%{opacity:1}100%{opacity:0}}
+#acts{position:absolute;right:12px;bottom:12px;display:flex;flex-wrap:wrap;gap:10px;justify-content:flex-end;max-width:360px;padding-bottom:env(safe-area-inset-bottom)}
+.act{width:78px;height:78px;border-radius:20px;border:3px solid #fff3;background:#2b2150dd;color:#fff;font-weight:800;font-size:13px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;position:relative;line-height:1.1;text-align:center}
+.act .ic{font-size:26px}
+.act.dis{opacity:.4;filter:grayscale(.6)}
+.act.glow{border-color:#ffe066;box-shadow:0 0 18px #ffe066aa}
+.act.kill{background:#a31d2cdd}
+.act .cd{position:absolute;inset:0;border-radius:17px;background:#000b;display:none;align-items:center;justify-content:center;font-size:28px}
+.act small{position:absolute;top:2px;right:6px;opacity:.7;font-size:10px}
+#joy{position:absolute;left:18px;bottom:18px;width:150px;height:150px;border-radius:50%;background:#ffffff10;border:3px solid #ffffff22;display:none;padding-bottom:env(safe-area-inset-bottom)}
+#knob{position:absolute;width:64px;height:64px;border-radius:50%;background:#ffffff55;left:43px;top:43px}
+.touch #joy{display:block}
+#banner{position:absolute;left:50%;top:70px;transform:translateX(-50%);font-size:22px;font-weight:900;text-shadow:0 3px 0 #000;display:none;text-align:center;pointer-events:none!important}
+.overlay{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:#000b;z-index:20}
+.overlay.on{display:flex}
+#splash{flex-direction:column;text-align:center;background:#000d}
+#splash h1{font-size:clamp(40px,10vw,90px)}
+#mini .card{width:min(92vw,520px);position:relative}
+#mini .x{position:absolute;right:10px;top:8px;background:none;border:0;color:#fff;font-size:26px}
+.wires{display:flex;justify-content:space-between;height:240px;position:relative}
+.wcol{display:flex;flex-direction:column;justify-content:space-around}
+.wp{width:44px;height:30px;border-radius:8px;border:3px solid #000a;cursor:pointer}
+.wp.sel{outline:3px solid #fff}
+.wp.ok{opacity:.55}
+.numgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.numgrid button{height:70px;font-size:30px;font-weight:900;border-radius:14px;border:3px solid #fff3;background:#33295c;color:#fff}
+.numgrid button.ok{background:#22c55e}
+.holdbtn{width:100%;height:120px;border-radius:20px;border:3px solid #fff4;background:#3a2c5c;color:#fff;font-size:26px;font-weight:900}
+.fishbox{height:240px;background:#10405a;border-radius:14px;position:relative;overflow:hidden}
+.fishbox span{position:absolute;font-size:44px;cursor:pointer}
+.pbar{height:16px;background:#1a1230;border-radius:8px;overflow:hidden;margin-top:10px}.pbar i{display:block;height:100%;width:0;background:#8b5cf6}
+#meeting{align-items:stretch;justify-content:center;padding:14px;background:#0b0716f2}
+#meeting .inner{width:min(1000px,100%);display:flex;flex-direction:column;gap:10px;max-height:100%}
+#mhead{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+#mhead b{font-size:22px}
+#mcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;overflow:auto;flex:none;max-height:42vh}
+.mc{background:#231a3a;border:2px solid #3a2c5c;border-radius:12px;padding:6px;display:flex;align-items:center;gap:8px;position:relative;cursor:default}
+.mc.can{cursor:pointer}.mc.can:hover{border-color:#a97bff}
+.mc.dead{opacity:.4}.mc.dead .catbox{filter:grayscale(1)}
+.mc .nm{font-weight:700;font-size:14px;overflow:hidden;text-overflow:ellipsis}
+.mc .vt{font-size:11px;color:#ffd166}
+.mc .dots{position:absolute;right:4px;bottom:3px;display:flex;gap:2px}
+.mc .dots i{width:12px;height:12px;border-radius:50%;border:1px solid #000}
+.mc.ej{border-color:#ff5d6c;box-shadow:0 0 14px #ff5d6c88}
+#chatbox{flex:1;min-height:110px;display:flex;flex-direction:column;background:#150f26;border-radius:12px;border:2px solid #3a2c5c;overflow:hidden}
+#chatlog{flex:1;overflow:auto;padding:8px;font-size:14px;line-height:1.45}
+#chatlog b{font-weight:800}
+#chatin{display:flex;gap:6px;padding:6px}
+#mresult{font-size:clamp(20px,4vw,34px);font-weight:900;text-align:center;color:#ffd166;display:none}
+#endscr{flex-direction:column;gap:12px;text-align:center;overflow:auto;padding:20px}
+#endscr h1{font-size:clamp(36px,8vw,70px)}
+#roles{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px;max-width:800px;margin:0 auto}
+#mapov canvas{background:#0d0919;border:3px solid #6a4fb8;border-radius:14px;max-width:94vw;max-height:80vh}
+#ventbar{position:absolute;left:50%;bottom:110px;transform:translateX(-50%);display:none;gap:8px}
+#alarmflash{position:absolute;inset:0;pointer-events:none!important;display:none;box-shadow:inset 0 0 160px 40px #ff1030}
+</style>
+</head>
+<body>
+
+<div id="menu" class="screen on">
+  <div class="wrap">
+    <h1>🐾 Lobby Lies</h1>
+    <div class="muted" style="margin-top:6px">one of these cats is lying to you · by I Go Meowz Studios</div>
+    <div class="card">
+      <h2>Who are you?</h2>
+      <input id="name" maxlength="12" placeholder="your cat name" autocomplete="off">
+      <div class="row" style="margin-top:12px">
+        <button class="btn" id="bCreate" style="flex:1">Create room</button>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <input id="code" maxlength="4" placeholder="CODE" style="flex:1;text-transform:uppercase;text-align:center;letter-spacing:4px">
+        <button class="btn alt" id="bJoin">Join</button>
+      </div>
+      <div id="err"></div>
+    </div>
+    <div class="card keys">
+      <b>Controls</b><br>
+      <kbd>WASD</kbd>/arrows move · <kbd>E</kbd>/<kbd>Space</kbd> use · <kbd>Q</kbd> kill / ability · <kbd>R</kbd> report · <kbd>V</kbd> vent · <kbd>F</kbd> sabotage · <kbd>M</kbd> map<br>
+      Phone: joystick + the buttons on the right.
+    </div>
+  </div>
+</div>
+
+<div id="lobby" class="screen">
+  <div class="row" style="max-width:1100px;margin:0 auto 12px;justify-content:space-between">
+    <div><h1 style="font-size:34px">Room <span id="rcode" style="color:#ffd166;letter-spacing:4px"></span></h1><div class="muted">share the code with your friends</div></div>
+    <div class="row"><button class="btn alt" id="bLeave">Leave</button><button class="btn" id="bStart">Start game</button></div>
+  </div>
+  <div class="grid">
+    <div class="card"><h2>Cats <span id="pcount" class="muted"></span></h2><div class="plist" id="plist"></div>
+      <h2 style="margin-top:16px">Your colour</h2><div class="swatches" id="swatches"></div></div>
+    <div class="card"><h2>Game settings <span class="muted" id="hostnote"></span></h2>
+      <div class="setgrid" id="setgrid"></div>
+      <h2 style="margin-top:16px">Roles</h2><div class="setgrid" id="rolegrid"></div></div>
+  </div>
+</div>
+
+<div id="game" class="screen">
+  <canvas id="cv"></canvas>
+  <div id="alarmflash"></div>
+  <div id="hud">
+    <div id="taskbox"><div id="bar"><div id="barf"></div></div><div id="tlist"></div></div>
+    <div id="rolechip"></div>
+    <div id="toasts"></div>
+    <div id="banner"></div>
+    <div id="ventbar"></div>
+    <div id="joy"><div id="knob"></div></div>
+    <div id="acts">
+      <button class="act" id="aMap"><span class="ic">🗺️</span>Map<small>M</small></button>
+      <button class="act" id="aSab"><span class="ic">💡</span>Lights<small>F</small><div class="cd"></div></button>
+      <button class="act" id="aVent"><span class="ic">🕳️</span>Vent<small>V</small></button>
+      <button class="act" id="aAbil"><span class="ic">✨</span>Ability<small>Q</small><div class="cd"></div></button>
+      <button class="act kill" id="aKill"><span class="ic">🔪</span>Kill<small>Q</small><div class="cd"></div></button>
+      <button class="act" id="aRep"><span class="ic">📢</span>Report<small>R</small></button>
+      <button class="act" id="aUse"><span class="ic">✋</span><span id="useLbl">Use</span><small>E</small></button>
+    </div>
+  </div>
+  <div id="splash" class="overlay"></div>
+  <div id="mini" class="overlay"><div class="card"><button class="x" id="miniX">✕</button><h2 id="miniT"></h2><div id="miniB"></div></div></div>
+  <div id="mapov" class="overlay"><canvas id="mapcv" width="900" height="600"></canvas></div>
+  <div id="meeting" class="overlay"><div class="inner">
+    <div id="mhead"><b id="mtitle"></b><span id="mtimer" style="font-size:22px;font-weight:900;color:#ffd166"></span></div>
+    <div id="mresult"></div>
+    <div id="mcards"></div>
+    <div class="row"><button class="btn alt" id="bSkip">Skip vote</button><span class="muted" id="mnote"></span></div>
+    <div id="chatbox"><div id="chatlog"></div><div id="chatin"><input id="chattxt" maxlength="120" placeholder="say something..."><button class="btn" id="bSend">Send</button></div></div>
+  </div></div>
+  <div id="endscr" class="overlay"><h1 id="endT"></h1><div id="endS" class="muted" style="font-size:18px"></div><div id="roles"></div><div class="row" style="justify-content:center"><button class="btn" id="bAgain">Back to lobby</button></div></div>
+</div>
+
+<script src="shared.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
