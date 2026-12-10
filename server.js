@@ -1,4 +1,4 @@
-// Lobby Lies server — node server.js  (needs: npm install)
+/ Lobby Lies server — node server.js  (needs: npm install)
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -268,7 +268,12 @@ function startMeeting(r, caller, bodyId) {
   g.alarm = null;
   g.meeting = {
     sub: s.discussionTime > 0 ? 'discuss' : 'vote', until: now() + (s.discussionTime > 0 ? s.discussionTime : s.votingTime) * 1000,
-    caller: caller.id, body: body ? body.name : null, votes: {}, chat: []
+    caller: caller.id, body: body ? body.name : null, votes: {}, chat: [],
+    // Each bot gets a couple of scheduled lines from fixed dialogue lists.
+    botChat: r.players.filter(p => p.bot && p.alive).map(p => ({
+      id: p.id, nextAt: now() + rand(1800, 6500), lines: 0,
+      maxLines: s.discussionTime >= 18 ? 2 : 1
+    }))
   };
   g.lights.off = false;
   broadcast(r, meetingInfo(r));
@@ -484,6 +489,64 @@ function thinkBot(r, p, t) {
     botMoveToward(p, p.botTarget);
   }
 }
+const BOT_MEETING_LINES = {
+  body: [
+    'Wait, where was everyone when that happened?',
+    'I was doing tasks. I didn’t see anything.',
+    'Can someone say where the report was?',
+    'That is actually suspicious...',
+    'I barely saw anyone that round.'
+  ],
+  general: [
+    'Has anyone seen anything suspicious?',
+    'I was just doing my tasks.',
+    'I have no clue who it could be.',
+    'Can we get some evidence before voting?',
+    'I saw a couple of cats near the cafe.',
+    'I think we should be careful with this vote.',
+    'Anyone want to explain where they were?',
+    'I’m skipping unless someone has proof.'
+  ],
+  impostor: [
+    'I was doing tasks, same as everyone else.',
+    'That sounds like a guess to me.',
+    'We should probably skip. There is not enough proof.',
+    'Why are we accusing people with no evidence?',
+    'I saw someone acting a bit weird, but I’m not sure.'
+  ],
+  jester: [
+    'Uhh… I might have done something suspicious.',
+    'Why is everyone looking at me?',
+    'I definitely know something. Maybe.',
+    'I have a very suspicious face, apparently.'
+  ],
+  vote: [
+    'I’m making my vote now.',
+    'I hope we get this right.',
+    'I’m not completely sure about this one.',
+    'Please don’t vote randomly.'
+  ]
+};
+function botMeetingChat(r, t) {
+  const m = r.g && r.g.meeting;
+  if (!m || m.sub === 'result' || !Array.isArray(m.botChat)) return;
+  for (const entry of m.botChat) {
+    if (entry.lines >= entry.maxLines || t < entry.nextAt) continue;
+    const p = r.players.find(q => q.id === entry.id);
+    if (!p || !p.bot || !p.alive) { entry.lines = entry.maxLines; continue; }
+    let pool;
+    if (m.sub === 'vote') pool = BOT_MEETING_LINES.vote;
+    else if (p.role === 'jester') pool = BOT_MEETING_LINES.jester;
+    else if (isImp(p)) pool = BOT_MEETING_LINES.impostor;
+    else pool = m.body ? BOT_MEETING_LINES.body : BOT_MEETING_LINES.general;
+    const line = pool[Math.floor(Math.random() * pool.length)];
+    broadcast(r, { t: 'chat', id: p.id, name: p.name, color: p.color, text: line });
+    entry.lines++;
+    // Stagger the next line so the chat feels like a conversation, not a flood.
+    entry.nextAt = t + rand(6500, 11000);
+  }
+}
+
 function botMeetingVotes(r) {
   const m = r.g && r.g.meeting;
   if (!m || m.sub !== 'vote') return;
@@ -526,6 +589,7 @@ function tick(r) {
     if (g.alarm && g.alarm.until < t) g.alarm = null;
   } else if (r.phase === 'meeting' && g.meeting) {
     const m = g.meeting;
+    botMeetingChat(r, t);
     botMeetingVotes(r);
     if (t >= m.until) {
       if (m.sub === 'discuss') { m.sub = 'vote'; m.until = t + s.votingTime * 1000; broadcast(r, meetingInfo(r)); }
