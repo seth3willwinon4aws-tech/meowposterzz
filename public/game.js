@@ -97,14 +97,14 @@ function renderLobby() {
   for (const [k] of NUMS) { const el = $('s_' + k); if (document.activeElement !== el) el.value = s[k]; el.disabled = !host; }
   for (const k of ['confirmEjects', ...ROLE_T.map(r => r[0])]) { const el = $('s_' + k); el.checked = !!s[k]; el.disabled = !host; }
   $('pcount').textContent = `(${room.players.length}/15)`;
-  $('plist').innerHTML = room.players.map(p => `<div class="pl">${catIcon(p.color)}<div style="overflow:hidden;text-overflow:ellipsis">${esc(p.name)}${p.host ? '<small>HOST</small>' : ''}</div></div>`).join('');
+  $('plist').innerHTML = room.players.map(p => `<div class="pl">${catIcon(p.color)}<div style="overflow:hidden;text-overflow:ellipsis">${esc(p.name)}${p.bot ? '<small>BOT</small>' : p.host ? '<small>HOST</small>' : ''}</div></div>`).join('');
   const used = new Set(room.players.map(p => p.color));
   const me = room.players.find(p => p.id === myId);
   $('swatches').innerHTML = COLORS.map((c, i) => `<div class="sw${me && me.color === i ? ' sel' : ''}${used.has(i) && !(me && me.color === i) ? ' used' : ''}" data-c="${i}" style="background:${c[1]}" title="${c[0]}"></div>`).join('');
   for (const el of $('swatches').children) el.onclick = () => send({ t: 'color', c: +el.dataset.c });
   $('bStart').style.display = host ? '' : 'none';
   $('bStart').disabled = room.players.length < 1;
-  $('bStart').textContent = room.players.length === 1 ? 'Start solo game' : 'Start game';
+  $('bStart').textContent = 'Start match (bots fill empty spots)';
 }
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 
