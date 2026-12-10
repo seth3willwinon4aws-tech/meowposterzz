@@ -1,0 +1,9 @@
+{
+  "name": "lobby-lies",
+  "version": "1.0.0",
+  "description": "Lobby Lies - cat among us style online game by I Go Meowz Studios",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" },
+  "dependencies": { "ws": "^8.18.0" }
+}
