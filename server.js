@@ -1,4 +1,4 @@
-/ Lobby Lies server — node server.js  (needs: npm install)
+// Lobby Lies server — node server.js  (needs: npm install)
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -269,10 +269,11 @@ function startMeeting(r, caller, bodyId) {
   g.meeting = {
     sub: s.discussionTime > 0 ? 'discuss' : 'vote', until: now() + (s.discussionTime > 0 ? s.discussionTime : s.votingTime) * 1000,
     caller: caller.id, body: body ? body.name : null, votes: {}, chat: [],
+    suspicions: {}, lastStatement: null, lastStatementKind: 'general', lastAccusation: null,
     // Each bot gets a couple of scheduled lines from fixed dialogue lists.
     botChat: r.players.filter(p => p.bot && p.alive).map(p => ({
       id: p.id, nextAt: now() + rand(1800, 6500), lines: 0,
-      maxLines: s.discussionTime >= 18 ? 2 : 1
+      maxLines: s.discussionTime >= 18 ? 3 : 1
     }))
   };
   g.lights.off = false;
@@ -423,7 +424,8 @@ function onMessage(p, msg) {
       if (r.phase !== 'meeting' || !g.meeting || g.meeting.sub === 'result' || !p.alive) break;
       { const text = String(msg.text || '').slice(0, 120).trim(); if (!text) break;
         if (now() - (p.lastChat || 0) < 400) break; p.lastChat = now();
-        broadcast(r, { t: 'chat', id: p.id, name: p.name, color: p.color, text }); }
+        broadcast(r, { t: 'chat', id: p.id, name: p.name, color: p.color, text });
+        processMeetingStatement(r, p, text); }
       break;
     case 'vote':
       if (r.phase !== 'meeting' || !g.meeting || g.meeting.sub !== 'vote' || !p.alive) break;
@@ -490,80 +492,89 @@ function thinkBot(r, p, t) {
   }
 }
 const BOT_MEETING_LINES = {
-  body: [
-    'Wait, where was everyone when that happened?',
-    'I was doing tasks. I didn’t see anything.',
-    'Can someone say where the report was?',
-    'That is actually suspicious...',
-    'I barely saw anyone that round.'
-  ],
-  general: [
-    'Has anyone seen anything suspicious?',
-    'I was just doing my tasks.',
-    'I have no clue who it could be.',
-    'Can we get some evidence before voting?',
-    'I saw a couple of cats near the cafe.',
-    'I think we should be careful with this vote.',
-    'Anyone want to explain where they were?',
-    'I’m skipping unless someone has proof.'
-  ],
-  impostor: [
-    'I was doing tasks, same as everyone else.',
-    'That sounds like a guess to me.',
-    'We should probably skip. There is not enough proof.',
-    'Why are we accusing people with no evidence?',
-    'I saw someone acting a bit weird, but I’m not sure.'
-  ],
-  jester: [
-    'Uhh… I might have done something suspicious.',
-    'Why is everyone looking at me?',
-    'I definitely know something. Maybe.',
-    'I have a very suspicious face, apparently.'
-  ],
-  vote: [
-    'I’m making my vote now.',
-    'I hope we get this right.',
-    'I’m not completely sure about this one.',
-    'Please don’t vote randomly.'
-  ]
+  idle: ['Has anyone seen anything suspicious?','I was doing my tasks. I didn’t see much.','Can we get some evidence before voting?','Where was everyone when it happened?','I think we should be careful with this vote.','I’m not voting without a reason.','Did anyone see who was near the body?','Can someone explain what they saw?','I saw someone nearby, but I’m not certain.','Let’s hear everyone out first.','That is a pretty serious accusation.','Does anyone have an actual reason to suspect them?','I don’t think guessing will help us.','I’m still trying to work out what happened.','Who was the last person seen with them?','We should compare where everyone was.'],
+  defend: ['That wasn’t me. I was doing tasks.','I understand why you’re asking, but I didn’t do it.','You need more than that to accuse me.','I can explain where I was if that helps.','I’m being blamed without any proof here.','No, that accusation is wrong.','I wasn’t near that area.','Please don’t vote me out based on a guess.'],
+  agree: ['I agree, that does sound suspicious.','Yeah, that matches what I heard too.','I was thinking the same thing.','That explanation makes sense to me.','I think that is worth looking into.','You make a fair point.','I noticed that too.','I’m leaning the same way, but I’m not certain.'],
+  disagree: ['I’m not sure I agree with that.','That doesn’t prove anything yet.','I think we might be jumping to conclusions.','There could be another explanation.','I don’t think we should pile on without evidence.','That story doesn’t quite add up to me.'],
+  evidence: ['What did you actually see?','Do you have any proof?','Where and when did that happen?','Did anyone else see it?','Can you explain why you suspect them?','Was anyone able to confirm that?','Which room were they in?'],
+  vote: ['I’m making my vote now.','I hope we get this right.','I’m not completely sure about this one.','Please don’t vote randomly.','I’m voting based on what was said.','I still think we need stronger evidence.'],
+  accuse: ['I think {name} is suspicious. Can anyone back that up?','I have a bad feeling about {name}.','I think we should question {name}. Their explanation is not convincing me.','Has anyone else noticed {name}? I think we should look into them.','I’m leaning towards {name}, but I want to hear what everyone else thinks.','Something about {name} feels off to me.','I don’t fully trust {name}.','I think {name} needs to explain where they were.']
 };
-function botMeetingChat(r, t) {
-  const m = r.g && r.g.meeting;
-  if (!m || m.sub === 'result' || !Array.isArray(m.botChat)) return;
-  for (const entry of m.botChat) {
-    if (entry.lines >= entry.maxLines || t < entry.nextAt) continue;
-    const p = r.players.find(q => q.id === entry.id);
-    if (!p || !p.bot || !p.alive) { entry.lines = entry.maxLines; continue; }
-    let pool;
-    if (m.sub === 'vote') pool = BOT_MEETING_LINES.vote;
-    else if (p.role === 'jester') pool = BOT_MEETING_LINES.jester;
-    else if (isImp(p)) pool = BOT_MEETING_LINES.impostor;
-    else pool = m.body ? BOT_MEETING_LINES.body : BOT_MEETING_LINES.general;
-    const line = pool[Math.floor(Math.random() * pool.length)];
-    broadcast(r, { t: 'chat', id: p.id, name: p.name, color: p.color, text: line });
-    entry.lines++;
-    // Stagger the next line so the chat feels like a conversation, not a flood.
-    entry.nextAt = t + rand(6500, 11000);
-  }
+function mentionedPlayer(text, players, excludeId) {
+  const lower=String(text||'').toLowerCase();
+  return players.find(q=>q.id!==excludeId&&q.alive&&q.name&&lower.includes(q.name.toLowerCase()));
 }
-
+function processMeetingStatement(r,speaker,text) {
+  const m=r.g&&r.g.meeting; if(!m)return;
+  const lower=String(text||'').toLowerCase(); const target=mentionedPlayer(text,r.players,speaker.id);
+  if(target&&/(sus|accus|vote|did it|killed|killer|impost|lying|lied|suspicious)/.test(lower)) {
+    m.suspicions[target.id]=(m.suspicions[target.id]||0)+2;
+    m.lastAccusation={target:target.id,speaker:speaker.id,at:now()}; m.lastStatementKind='accusation';
+  } else if(target&&/(innocent|trust|defend|wasn't|was not|didn't|did not)/.test(lower)) {
+    m.lastStatementKind='defense'; m.lastDefended=target.id;
+  } else if(/(evidence|proof|where were|where was|saw|witness|report)/.test(lower)) m.lastStatementKind='evidence';
+  else if(/(agree|same|right|exactly|true|makes sense)/.test(lower)) m.lastStatementKind='agree';
+  else if(/(disagree|don't agree|do not agree|not true|wrong|jumping to conclusions)/.test(lower)) m.lastStatementKind='disagree';
+  else m.lastStatementKind='general';
+  m.lastStatement={speaker:speaker.id,text:String(text||'').slice(0,120),at:now()};
+  if(Array.isArray(m.botChat)) for(const e of m.botChat) if(e.id!==speaker.id&&e.lines<e.maxLines)e.nextAt=Math.min(e.nextAt,now()+rand(900,2200));
+}
+function botMakeAccusation(r,p) {
+  const m=r.g.meeting;
+  if(!m || m.sub!=='discuss' || Math.random()>.24) return null;
+  const candidates=r.players.filter(q=>q.alive&&q.id!==p.id);
+  if(!candidates.length)return null;
+  // Bots tend to challenge another bot, but can also question the human player.
+  const bots=candidates.filter(q=>q.bot);
+  const pool=bots.length&&Math.random()<.72?bots:candidates;
+  const target=pool[Math.floor(Math.random()*pool.length)];
+  const line=BOT_MEETING_LINES.accuse[Math.floor(Math.random()*BOT_MEETING_LINES.accuse.length)].replace(/\{name\}/g,target.name);
+  m.suspicions[target.id]=(m.suspicions[target.id]||0)+1;
+  m.lastAccusation={target:target.id,speaker:p.id,at:now()};
+  m.lastStatementKind='accusation';
+  m.lastStatement={speaker:p.id,text:line.slice(0,120),at:now()};
+  return line;
+}
+function botReactionLine(r,p) {
+  const m=r.g.meeting, st=m.lastStatement;
+  if(!st)return BOT_MEETING_LINES.idle[Math.floor(Math.random()*BOT_MEETING_LINES.idle.length)];
+  const accused=m.lastAccusation&&m.lastAccusation.target===p.id;
+  let pool;
+  if(accused)pool=BOT_MEETING_LINES.defend;
+  else if(m.lastStatementKind==='accusation')pool=Math.random()<.58?BOT_MEETING_LINES.evidence:BOT_MEETING_LINES.agree;
+  else if(m.lastStatementKind==='defense')pool=Math.random()<.5?BOT_MEETING_LINES.disagree:BOT_MEETING_LINES.evidence;
+  else if(m.lastStatementKind==='evidence')pool=Math.random()<.55?BOT_MEETING_LINES.evidence:BOT_MEETING_LINES.agree;
+  else if(m.lastStatementKind==='agree')pool=BOT_MEETING_LINES.agree;
+  else if(m.lastStatementKind==='disagree')pool=BOT_MEETING_LINES.disagree;
+  else pool=BOT_MEETING_LINES.idle;
+  let line=pool[Math.floor(Math.random()*pool.length)];
+  const speaker=r.players.find(q=>q.id===st.speaker);
+  if(speaker&&speaker.id!==p.id&&Math.random()<.28)line=`I hear you, ${speaker.name}. ${line}`;
+  return line;
+}
+function botMeetingChat(r,t) {
+  const m=r.g&&r.g.meeting; if(!m||m.sub==='result'||!Array.isArray(m.botChat))return;
+  const entry=m.botChat.find(e=>e.lines<e.maxLines&&t>=e.nextAt); if(!entry)return;
+  const p=r.players.find(q=>q.id===entry.id);
+  if(!p||!p.bot||!p.alive){entry.lines=entry.maxLines;return;}
+  const pool= m.sub==='vote'?BOT_MEETING_LINES.vote:null;
+  const line=pool?pool[Math.floor(Math.random()*pool.length)]:(botMakeAccusation(r,p)||botReactionLine(r,p));
+  broadcast(r,{t:'chat',id:p.id,name:p.name,color:p.color,text:line});
+  if(!m.lastStatement || m.lastStatement.speaker!==p.id || m.lastStatement.text!==line.slice(0,120)) processMeetingStatement(r,p,line);
+  entry.lines++; entry.nextAt=t+rand(6500,11000);
+}
 function botMeetingVotes(r) {
-  const m = r.g && r.g.meeting;
-  if (!m || m.sub !== 'vote') return;
-  for (const p of r.players) {
-    if (!p.bot || !p.alive || m.votes[p.id] !== undefined) continue;
-    const candidates = r.players.filter(q => q.alive && q.id !== p.id);
-    let target = 'skip';
-    if (candidates.length && Math.random() < 0.78) {
-      // Bots are more likely to vote for someone who is not on their own team.
-      const suspects = candidates.filter(q => isImp(q) !== isImp(p));
-      const pool = suspects.length && Math.random() < 0.65 ? suspects : candidates;
-      target = pool[Math.floor(Math.random() * pool.length)].id;
-    }
-    m.votes[p.id] = target;
+  const m=r.g&&r.g.meeting; if(!m||m.sub!=='vote')return;
+  for(const p of r.players) {
+    if(!p.bot||!p.alive||m.votes[p.id]!==undefined)continue;
+    const candidates=r.players.filter(q=>q.alive&&q.id!==p.id);
+    const ranked=candidates.map(q=>({player:q,score:m.suspicions[q.id]||0})).sort((a,b)=>b.score-a.score);
+    let target='skip';
+    if(ranked.length&&ranked[0].score>0&&Math.random()<.82){const top=ranked[0].score;const tied=ranked.filter(x=>x.score===top);target=tied[Math.floor(Math.random()*tied.length)].player.id;}
+    else if(candidates.length&&Math.random()<.12)target=candidates[Math.floor(Math.random()*candidates.length)].id;
+    m.votes[p.id]=target;
   }
-  const living = r.players.filter(p => p.alive);
-  if (living.length && living.every(p => m.votes[p.id] !== undefined)) resolveVotes(r);
+  const living=r.players.filter(p=>p.alive); if(living.length&&living.every(p=>m.votes[p.id]!==undefined))resolveVotes(r);
 }
 
 // ---------- game loop ----------
