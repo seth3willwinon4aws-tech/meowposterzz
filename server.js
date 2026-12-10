@@ -44,6 +44,8 @@ const wss = new WebSocketServer({ server, maxPayload: 8192 });
 // ---------- helpers ----------
 const rooms = {};
 let nextId = 1;
+let nextBotId = -1;
+const BOT_NAMES = ['Mochi', 'Biscuit', 'Pickles', 'Noodle', 'Waffles', 'Pebble', 'Mittens', 'Sprout', 'Pudding', 'Miso', 'Button', 'Toffee', 'Bean', 'Paws'];
 const now = () => Date.now();
 const rand = (a, b) => a + Math.random() * (b - a);
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -75,7 +77,7 @@ function newRoom() {
   const code = makeCode();
   return (rooms[code] = { code, players: [], host: null, phase: 'lobby', settings: { ...DEFAULTS }, g: null });
 }
-function pubPlayer(p, r) { return { id: p.id, name: p.name, color: p.color, host: r.host === p.id }; }
+function pubPlayer(p, r) { return { id: p.id, name: p.name, color: p.color, host: r.host === p.id, bot: !!p.bot }; }
 function lobbyInfo(r) {
   return { t: 'room', code: r.code, phase: r.phase, host: r.host, settings: r.settings, players: r.players.map(p => pubPlayer(p, r)), maps: Object.keys(MAPS).map(k => ({ id: k, name: MAPS[k].name })) };
 }
@@ -92,7 +94,24 @@ function pickColor(r, want) {
 const isImp = p => LL.ROLES[p.role].team === 'imp';
 const isCrewTeam = p => LL.ROLES[p.role].team === 'crew';
 
+function fillBots(r) {
+  const wanted = Math.max(0, 15 - r.players.length);
+  const usedNames = new Set(r.players.map(p => p.name));
+  for (let i = 0; i < wanted; i++) {
+    let name = BOT_NAMES.find(n => !usedNames.has(n)) || `Cat${i + 1}`;
+    usedNames.add(name);
+    const bot = {
+      id: nextBotId--, ws: null, room: r, name, color: pickColor(r, null), bot: true,
+      x: 0, y: 0, dx: 0, dy: 0, face: 1, moving: false, busy: false,
+      alive: true, inVent: -1, tasks: [], lastIn: now(), botThinkAt: 0,
+      botTarget: null, botStuckAt: 0, botLastX: 0, botLastY: 0
+    };
+    r.players.push(bot);
+  }
+}
+
 function startGame(r) {
+  fillBots(r);
   const s = r.settings;
   const map = MAPS[s.map] || MAPS['cat-cafe'] || Object.values(MAPS)[0];
   const ps = shuffle(r.players.slice());
@@ -132,6 +151,7 @@ function startGame(r) {
     p.tasks = shuffle(taskPool.slice()).slice(0, Math.min(s.tasksPerPlayer, taskPool.length)).map(t => ({ id: t.id, done: false }));
     g.meetingsLeft[p.id] = s.emergencyMeetings;
     p.lastIn = now();
+    if (p.bot) { p.botThinkAt = 0; p.botTarget = null; p.botStuckAt = now(); p.botLastX = p.x; p.botLastY = p.y; }
   });
   placeSpawn(r);
   if (r.players.some(p => p.role === 'fishthief')) {
@@ -412,6 +432,77 @@ function onMessage(p, msg) {
   }
 }
 
+// ---------- simple server-controlled bot brains ----------
+function botMoveToward(p, target) {
+  if (!target) { p.dx = p.dy = 0; return; }
+  const dx = target.x - p.x, dy = target.y - p.y;
+  const d = Math.hypot(dx, dy);
+  if (d < 12) { p.dx = p.dy = 0; return; }
+  p.dx = dx / d; p.dy = dy / d;
+  if (Math.abs(p.dx) > 0.05) p.face = p.dx > 0 ? 1 : -1;
+}
+function thinkBot(r, p, t) {
+  if (!p.bot || !p.alive || r.phase !== 'playing') return;
+  p.lastIn = t;
+  if (t < (p.botThinkAt || 0)) return;
+  p.botThinkAt = t + 350 + Math.random() * 250;
+
+  // Impostor bots hunt the closest living non-impostor.
+  if (isImp(p)) {
+    const target = r.players.filter(q => q.alive && q.id !== p.id && !isImp(q) && q.inVent < 0)
+      .sort((a, b) => dist(p, a) - dist(p, b))[0];
+    if (target) {
+      if (dist(p, target) <= r.settings.killRange && t >= p.killCd) { p.dx = p.dy = 0; doKill(r, p); }
+      else botMoveToward(p, target);
+    }
+    return;
+  }
+
+  // Fish Thief bots head for the nearest fish.
+  if (p.role === 'fishthief' && r.g.fish.length) {
+    const fish = r.g.fish.slice().sort((a, b) => dist(p, a) - dist(p, b))[0];
+    botMoveToward(p, fish);
+    return;
+  }
+
+  // Crew and other neutral bots work through their assigned tasks.
+  const task = (p.tasks || []).find(x => !x.done);
+  if (task) {
+    const def = r.g.map.tasks.find(x => x.id === task.id);
+    if (def && dist(p, def) < 105) {
+      task.done = true;
+      p.dx = p.dy = 0;
+      checkWin(r);
+    } else if (def) botMoveToward(p, def);
+  } else {
+    if (!p.botTarget || dist(p, p.botTarget) < 35 || t - (p.botStuckAt || 0) > 4500) {
+      const floors = r.g.map.floors;
+      const f = floors[Math.floor(Math.random() * floors.length)];
+      p.botTarget = { x: f.x + f.w * (0.2 + Math.random() * 0.6), y: f.y + f.h * (0.2 + Math.random() * 0.6) };
+      p.botStuckAt = t;
+    }
+    botMoveToward(p, p.botTarget);
+  }
+}
+function botMeetingVotes(r) {
+  const m = r.g && r.g.meeting;
+  if (!m || m.sub !== 'vote') return;
+  for (const p of r.players) {
+    if (!p.bot || !p.alive || m.votes[p.id] !== undefined) continue;
+    const candidates = r.players.filter(q => q.alive && q.id !== p.id);
+    let target = 'skip';
+    if (candidates.length && Math.random() < 0.78) {
+      // Bots are more likely to vote for someone who is not on their own team.
+      const suspects = candidates.filter(q => isImp(q) !== isImp(p));
+      const pool = suspects.length && Math.random() < 0.65 ? suspects : candidates;
+      target = pool[Math.floor(Math.random() * pool.length)].id;
+    }
+    m.votes[p.id] = target;
+  }
+  const living = r.players.filter(p => p.alive);
+  if (living.length && living.every(p => m.votes[p.id] !== undefined)) resolveVotes(r);
+}
+
 // ---------- game loop ----------
 const DT = 1 / 30;
 function tick(r) {
@@ -419,7 +510,8 @@ function tick(r) {
   const s = r.settings, t = now();
   if (r.phase === 'playing') {
     for (const p of r.players) {
-      if (t - p.lastIn > 1500) { p.dx = p.dy = 0; }
+      if (p.bot) thinkBot(r, p, t);
+      else if (t - p.lastIn > 1500) { p.dx = p.dy = 0; }
       if (p.dx || p.dy) {
         const sp = s.speed * (p.alive ? 1 : 1.15) * DT;
         const [nx, ny] = LL.moveWithCollision(g.map, p.x, p.y, p.dx * sp, p.dy * sp, !p.alive);
@@ -434,6 +526,7 @@ function tick(r) {
     if (g.alarm && g.alarm.until < t) g.alarm = null;
   } else if (r.phase === 'meeting' && g.meeting) {
     const m = g.meeting;
+    botMeetingVotes(r);
     if (t >= m.until) {
       if (m.sub === 'discuss') { m.sub = 'vote'; m.until = t + s.votingTime * 1000; broadcast(r, meetingInfo(r)); }
       else if (m.sub === 'vote') resolveVotes(r);
@@ -490,8 +583,9 @@ function leave(p) {
   const r = p.room; if (!r) return;
   r.players = r.players.filter(q => q !== p);
   p.room = null;
-  if (!r.players.length) { delete rooms[r.code]; return; }
-  if (r.host === p.id) r.host = r.players[0].id;
+  const humans = r.players.filter(q => !q.bot);
+  if (!humans.length) { delete rooms[r.code]; return; }
+  if (r.host === p.id) r.host = humans[0].id;
   if (r.phase === 'lobby' || r.phase === 'ended') { sendLobby(r); return; }
   if (r.g) {
     if (r.phase === 'meeting' && r.g.meeting) {
