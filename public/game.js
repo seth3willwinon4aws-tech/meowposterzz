@@ -65,6 +65,9 @@ function buildSettings() {
   m.innerHTML = '<span>Map</span><select id="s_map" style="width:auto"></select>';
   sg.appendChild(m);
   $('s_map').onchange = pushSettings;
+  const cap = document.createElement('div'); cap.className = 'set'; cap.style.gridColumn = '1/-1';
+  cap.innerHTML = '<span>Lobby size (players)</span><select id="s_maxPlayers"><option value="1">1 player</option><option value="2">2 players</option><option value="3">3 players</option><option value="4">4 players</option><option value="5">5 players</option><option value="6">6 players</option><option value="7">7 players</option><option value="8">8 players</option><option value="9">9 players</option><option value="10">10 players</option><option value="11">11 players</option><option value="12">12 players</option><option value="13">13 players</option><option value="14">14 players</option><option value="15">15 players</option></select>';
+  sg.appendChild(cap); $('s_maxPlayers').onchange = pushSettings;
   for (const [k, l] of NUMS) {
     const d = document.createElement('div'); d.className = 'set';
     d.innerHTML = `<span>${l}</span><input type="number" id="s_${k}" step="any">`; sg.appendChild(d);
@@ -81,7 +84,7 @@ function buildSettings() {
 }
 function pushSettings() {
   if (!room || room.host !== myId) return;
-  const s = { map: $('s_map').value, confirmEjects: $('s_confirmEjects').checked };
+  const s = { map: $('s_map').value, maxPlayers: parseInt($('s_maxPlayers').value, 10), confirmEjects: $('s_confirmEjects').checked };
   for (const [k] of NUMS) s[k] = parseFloat($('s_' + k).value);
   for (const [k] of ROLE_T) s[k] = $('s_' + k).checked;
   send({ t: 'settings', s });
@@ -94,9 +97,10 @@ function renderLobby() {
   const host = room.host === myId, s = room.settings;
   $('hostnote').textContent = host ? '(you are the host)' : '(only the host can change these)';
   $('s_map').value = s.map; $('s_map').disabled = !host;
+  $('s_maxPlayers').value = String(s.maxPlayers || 15); $('s_maxPlayers').disabled = !host;
   for (const [k] of NUMS) { const el = $('s_' + k); if (document.activeElement !== el) el.value = s[k]; el.disabled = !host; }
   for (const k of ['confirmEjects', ...ROLE_T.map(r => r[0])]) { const el = $('s_' + k); el.checked = !!s[k]; el.disabled = !host; }
-  $('pcount').textContent = `(${room.players.length}/15)`;
+  $('pcount').textContent = `(${room.players.length}/${s.maxPlayers || 15})`;
   $('plist').innerHTML = room.players.map(p => `<div class="pl">${catIcon(p.color)}<div style="overflow:hidden;text-overflow:ellipsis">${esc(p.name)}${p.bot ? '<small>BOT</small>' : p.host ? '<small>HOST</small>' : ''}</div></div>`).join('');
   const used = new Set(room.players.map(p => p.color));
   const me = room.players.find(p => p.id === myId);
@@ -330,6 +334,11 @@ function renderMeeting() {
   $('mnote').textContent = !iAlive ? 'You are dead. Watch the vote.' : M.sub === 'discuss' ? 'Discuss! Voting opens soon.' : M.sub === 'vote' ? (M.myVote != null ? 'Vote locked in. Waiting for others...' : 'Pick who to eject, or skip.') : '';
   const canChat = iAlive && M.sub !== 'result';
   $('chatin').style.display = canChat ? '' : 'none';
+  const targetSel=$('presetTarget');
+  const oldTarget=targetSel.value;
+  targetSel.innerHTML='<option value="">Choose a player</option>'+M.players.filter(p=>p.alive&&p.id!==myId).map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  if([...targetSel.options].some(o=>o.value===oldTarget))targetSel.value=oldTarget;
+  $('chatpresets').style.display=canChat?'':'none';
   if (M.result) { const k = M.result.votes.filter(v => v.target === 'skip').length; if (k) $('mnote').textContent = `${k} cat(s) skipped.`; }
 }
 function castVote(t) { if (!G.meeting || G.meeting.myVote != null) return; G.meeting.myVote = t; send({ t: 'vote', target: t }); sfx.vote(); renderMeeting(); }
@@ -347,6 +356,19 @@ function addChat(m) {
 }
 function sendChat() { const v = $('chattxt').value.trim(); if (v) send({ t: 'chat', text: v }); $('chattxt').value = ''; }
 $('bSend').onclick = sendChat;
+function sendPresetChat(kind) {
+  if(!G||!G.meeting)return;
+  const targetId=$('presetTarget').value;
+  const target=targetId?G.meeting.players.find(p=>String(p.id)===targetId):null;
+  let phrase='';
+  if(kind==='accuse') phrase=target?`I think ${nm(target.id)} is suspicious.`:'I think someone is suspicious.';
+  else if(kind==='saw') phrase=target?`I saw ${nm(target.id)} near the body.`:'I saw someone near the body.';
+  else if(kind==='trust') phrase=target?`I trust ${nm(target.id)}. I don't think they did it.`:'I trust my own evidence.';
+  else if(kind==='where') phrase=target?`Where was ${nm(target.id)} when it happened?`:'Where was everyone when it happened?';
+  else if(kind==='evidence') phrase='Does anyone have evidence or proof?';
+  if(phrase) send({t:'chat',text:phrase});
+}
+for(const b of document.querySelectorAll('.quick')) b.onclick=()=>sendPresetChat(b.dataset.phrase);
 $('chattxt').addEventListener('keydown', e => { if (e.key === 'Enter') sendChat(); });
 setInterval(() => {
   if (G && G.meeting && $('meeting').classList.contains('on')) {
