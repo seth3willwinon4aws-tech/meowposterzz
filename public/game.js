@@ -103,8 +103,8 @@ function renderLobby() {
   $('swatches').innerHTML = COLORS.map((c, i) => `<div class="sw${me && me.color === i ? ' sel' : ''}${used.has(i) && !(me && me.color === i) ? ' used' : ''}" data-c="${i}" style="background:${c[1]}" title="${c[0]}"></div>`).join('');
   for (const el of $('swatches').children) el.onclick = () => send({ t: 'color', c: +el.dataset.c });
   $('bStart').style.display = host ? '' : 'none';
-  $('bStart').disabled = room.players.length < 2;
-  $('bStart').textContent = room.players.length < 2 ? 'Need 2+ cats' : 'Start game';
+  $('bStart').disabled = room.players.length < 1;
+  $('bStart').textContent = room.players.length === 1 ? 'Start solo game' : 'Start game';
 }
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 
